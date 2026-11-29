@@ -77,6 +77,171 @@ public class DataPointServiceTests
     }
 
     [Fact]
+    public async Task CreatePointAsync_CreatesPointWithAllFields()
+    {
+        // Arrange
+        int groupId;
+        using (var arrangeContext = CreateTestContext())
+        {
+            var group = new PointGroup { Name = $"Root_{Guid.NewGuid().ToString("N")[..6]}" };
+            arrangeContext.Add(group);
+            await arrangeContext.SaveChangesAsync();
+            groupId = group.Id;
+        }
+
+        // Act
+        DataPoint created;
+        using (var actContext = CreateTestContext())
+        {
+            var service = CreateService(actContext);
+            created = await service.CreatePointAsync("P1", groupId, "Test description", 1.23);
+        }
+
+        // Assert
+        using (var assertContext = CreateTestContext())
+        {
+            var point = await assertContext.DataPoints.FirstOrDefaultAsync(p => p.Id == created.Id);
+            Assert.NotNull(point);
+            Assert.Equal("P1", point.Name);
+            Assert.Equal(groupId, point.ParentId);
+            Assert.Equal("Test description", point.Description);
+            Assert.Equal(1.23, point.ScalarValue);
+        }
+    }
+
+    [Fact]
+    public async Task CreatePointAsync_CreatesPointWithDefaultsWhenOptionalFieldsOmitted()
+    {
+        // Arrange
+        int groupId;
+        using (var arrangeContext = CreateTestContext())
+        {
+            var group = new PointGroup { Name = $"Root_{Guid.NewGuid().ToString("N")[..6]}" };
+            arrangeContext.Add(group);
+            await arrangeContext.SaveChangesAsync();
+            groupId = group.Id;
+        }
+
+        // Act
+        DataPoint created;
+        using (var actContext = CreateTestContext())
+        {
+            var service = CreateService(actContext);
+            created = await service.CreatePointAsync("P1", groupId);
+        }
+
+        // Assert
+        using (var assertContext = CreateTestContext())
+        {
+            var point = await assertContext.DataPoints.FirstOrDefaultAsync(p => p.Id == created.Id);
+            Assert.NotNull(point);
+            Assert.Equal("P1", point.Name);
+            Assert.Null(point.Description);
+            Assert.Null(point.ScalarValue);
+        }
+    }
+
+    [Fact]
+    public async Task CreatePointAsync_ThrowsWhenParentGroupMissing()
+    {
+        // Act & Assert
+        using var actContext = CreateTestContext();
+        var service = CreateService(actContext);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.CreatePointAsync("P1", -1));
+    }
+
+    [Fact]
+    public async Task CreatePointAsync_ThrowsWhenNameAlreadyExistsUnderGroup()
+    {
+        // Arrange
+        int groupId;
+        using (var arrangeContext = CreateTestContext())
+        {
+            var group = new PointGroup { Name = $"Root_{Guid.NewGuid().ToString("N")[..6]}" };
+            arrangeContext.Add(group);
+            arrangeContext.Add(new DataPoint { Name = "P1", Parent = group });
+            await arrangeContext.SaveChangesAsync();
+            groupId = group.Id;
+        }
+
+        // Act & Assert
+        using var actContext = CreateTestContext();
+        var service = CreateService(actContext);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreatePointAsync("P1", groupId));
+    }
+
+    [Fact]
+    public async Task UpdatePointAsync_UpdatesOnlyProvidedFields()
+    {
+        // Arrange
+        int pointId;
+        using (var arrangeContext = CreateTestContext())
+        {
+            var group = new PointGroup { Name = $"Root_{Guid.NewGuid().ToString("N")[..6]}" };
+            var point = new DataPoint { Name = "P1", Parent = group, Description = "Old description", ScalarValue = 1.0 };
+            arrangeContext.Add(group);
+            arrangeContext.Add(point);
+            await arrangeContext.SaveChangesAsync();
+            pointId = point.Id;
+        }
+
+        // Act - update name and scalar value, leave description untouched
+        using (var actContext = CreateTestContext())
+        {
+            var service = CreateService(actContext);
+            var updated = await service.UpdatePointAsync(pointId, name: "P1_Renamed", scalarValue: 2.5);
+            Assert.NotNull(updated);
+        }
+
+        // Assert
+        using (var assertContext = CreateTestContext())
+        {
+            var point = await assertContext.DataPoints.FirstOrDefaultAsync(p => p.Id == pointId);
+            Assert.NotNull(point);
+            Assert.Equal("P1_Renamed", point.Name);
+            Assert.Equal("Old description", point.Description);
+            Assert.Equal(2.5, point.ScalarValue);
+        }
+    }
+
+    [Fact]
+    public async Task UpdatePointAsync_ReturnsNullForUnknownPoint()
+    {
+        // Act
+        DataPoint? result;
+        using (var actContext = CreateTestContext())
+        {
+            var service = CreateService(actContext);
+            result = await service.UpdatePointAsync(-1, name: "NewName");
+        }
+
+        // Assert
+        Assert.Null(result);
+    }
+
+    [Fact]
+    public async Task UpdatePointAsync_ThrowsWhenNewNameConflictsWithSibling()
+    {
+        // Arrange
+        int p2Id;
+        using (var arrangeContext = CreateTestContext())
+        {
+            var group = new PointGroup { Name = $"Root_{Guid.NewGuid().ToString("N")[..6]}" };
+            var p1 = new DataPoint { Name = "P1", Parent = group };
+            var p2 = new DataPoint { Name = "P2", Parent = group };
+            arrangeContext.Add(group);
+            arrangeContext.AddRange(p1, p2);
+            await arrangeContext.SaveChangesAsync();
+            p2Id = p2.Id;
+        }
+
+        // Act & Assert
+        using var actContext = CreateTestContext();
+        var service = CreateService(actContext);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.UpdatePointAsync(p2Id, name: "P1"));
+    }
+
+    [Fact]
     public async Task RemovePointsAsync_RemovesCorrectPoints()
     {
         // Arrange

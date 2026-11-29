@@ -12,11 +12,14 @@ namespace GeoSensePlus.Core.Services;
 public interface IDataPointService
 {
     Task<List<DataPoint>> AddPointsAsync(IEnumerable<string> names, int parentGroupId);
+    Task<DataPoint> CreatePointAsync(string name, int parentGroupId, string? description = null, double? scalarValue = null);
     Task<DataPoint> FindPointByPathAsync(string path);
     Task<string> GetFullPathOfPointAsync(int pointId);
+    Task<DataPoint?> GetPointByIdAsync(int pointId);
     Task<List<DataPoint>?> GetPointsByGroupAsync(int groupId);
     Task<bool> MovePointsAsync(IEnumerable<int> pointIds, int targetGroupId);
     Task<bool> RemovePointsAsync(IEnumerable<int> pointIds);
+    Task<DataPoint?> UpdatePointAsync(int pointId, string? name = null, string? description = null, double? scalarValue = null);
 }
 
 public class DataPointService : IDataPointService
@@ -120,6 +123,33 @@ public class DataPointService : IDataPointService
     }
 
     /// <summary>
+    /// Creates a single data point with full attributes
+    /// </summary>
+    /// <param name="name">Name of the point, must be unique under the parent group</param>
+    /// <param name="parentGroupId">ID of the parent group</param>
+    /// <param name="description">Optional description</param>
+    /// <param name="scalarValue">Optional initial scalar value</param>
+    /// <returns>The created point</returns>
+    /// <exception cref="ArgumentException">Thrown if name is empty or parent group doesn't exist</exception>
+    /// <exception cref="InvalidOperationException">Thrown if a point with the same name already exists under the parent group</exception>
+    public async Task<DataPoint> CreatePointAsync(string name, int parentGroupId, string? description = null, double? scalarValue = null)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Point name is required", nameof(name));
+
+        if (!await _context.Set<PointGroup>().AnyAsync(g => g.Id == parentGroupId))
+            throw new ArgumentException("Parent group not found");
+
+        if (await _context.Set<DataPoint>().AnyAsync(p => p.Name == name && p.ParentId == parentGroupId))
+            throw new InvalidOperationException($"A point with name '{name}' already exists under group {parentGroupId}");
+
+        var point = new DataPoint { Name = name, ParentId = parentGroupId, Description = description, ScalarValue = scalarValue };
+        _context.Set<DataPoint>().Add(point);
+        await _context.SaveChangesAsync();
+        return point;
+    }
+
+    /// <summary>
     /// Removes multiple points by ID
     /// </summary>
     /// <param name="pointIds">IDs of points to remove</param>
@@ -165,6 +195,18 @@ public class DataPointService : IDataPointService
     }
 
     /// <summary>
+    /// Gets a single data point by ID
+    /// </summary>
+    /// <param name="pointId">ID of the point</param>
+    /// <returns>Found point or null</returns>
+    public async Task<DataPoint?> GetPointByIdAsync(int pointId)
+    {
+        return await _context.Set<DataPoint>()
+            .Include(p => p.Parent)
+            .FirstOrDefaultAsync(p => p.Id == pointId);
+    }
+
+    /// <summary>
     /// Gets all data points directly under a group
     /// </summary>
     /// <param name="groupId">ID of the parent group</param>
@@ -177,5 +219,47 @@ public class DataPointService : IDataPointService
         return await _context.Set<DataPoint>()
             .Where(p => p.ParentId == groupId)
             .ToListAsync();
+    }
+
+    /// <summary>
+    /// Updates the mutable attributes of a single data point: name, description and scalar value.
+    /// Only provided (non-null) values are applied; moving a point to another group is done via <see cref="MovePointsAsync"/>.
+    /// </summary>
+    /// <param name="pointId">ID of the point to update</param>
+    /// <param name="name">New name, if provided</param>
+    /// <param name="description">New description, if provided</param>
+    /// <param name="scalarValue">New scalar value, if provided</param>
+    /// <returns>The updated point, or null if not found</returns>
+    /// <exception cref="ArgumentException">Thrown if name is empty</exception>
+    /// <exception cref="InvalidOperationException">Thrown if the new name already exists under the point's parent group</exception>
+    public async Task<DataPoint?> UpdatePointAsync(int pointId, string? name = null, string? description = null, double? scalarValue = null)
+    {
+        var point = await _context.Set<DataPoint>()
+            .Include(p => p.Parent)
+            .FirstOrDefaultAsync(p => p.Id == pointId);
+
+        if (point == null)
+            return null;
+
+        if (name != null)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                throw new ArgumentException("Point name cannot be empty", nameof(name));
+
+            if (!string.Equals(name, point.Name) &&
+                await _context.Set<DataPoint>().AnyAsync(p => p.Name == name && p.ParentId == point.ParentId && p.Id != pointId))
+                throw new InvalidOperationException($"A point with name '{name}' already exists under group {point.ParentId}");
+
+            point.Name = name;
+        }
+
+        if (description != null)
+            point.Description = description;
+
+        if (scalarValue.HasValue)
+            point.ScalarValue = scalarValue;
+
+        await _context.SaveChangesAsync();
+        return point;
     }
 }
