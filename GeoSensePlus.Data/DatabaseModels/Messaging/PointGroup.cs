@@ -21,10 +21,12 @@ public class PointGroupEntity : BaseEntity<int>
 [Table("point_group", Schema = SchemaNames.messaging)]
 public class PointGroup : PointGroupEntity
 {
-    [JsonIgnore]    // ignore in web response serialization, to avoid circular references
+    [JsonIgnore]    // ignored in web response, to avoid circular references
     public PointGroup Parent { get; set; }
 
     public List<PointGroup> Children { get; set; } = new List<PointGroup>();
+
+    [JsonIgnore]    // ignored in web response, which shouldn't contain point data for group tree requests
     public List<DataPoint> DataPoints { get; set; } = new List<DataPoint>();
 }
 

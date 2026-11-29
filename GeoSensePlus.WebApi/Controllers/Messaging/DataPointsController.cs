@@ -1,6 +1,8 @@
 using GeoSensePlus.Core.Services;
+using GeoSensePlus.Data.DatabaseModels.Messaging;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace GeoSensePlus.WebApi.Controllers.Messaging;
@@ -22,7 +24,7 @@ public class DataPointsController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<IActionResult> AddPoints([FromBody] AddPointsRequest request)
+    public async Task<ActionResult<List<DataPoint>>> AddPoints([FromBody] AddPointsRequest request)
     {
         var result = await _service.AddPointsAsync(request.Names, request.GroupId);
         return Ok(result);
@@ -43,7 +45,7 @@ public class DataPointsController : ControllerBase
     }
 
     [HttpGet("{id}/path")]
-    public async Task<IActionResult> GetPointPath(int id)
+    public async Task<ActionResult<string>> GetPointPath(int id)
     {
         var path = await _service.GetFullPathOfPointAsync(id);
         return path == null ? NotFound() : Ok(path);

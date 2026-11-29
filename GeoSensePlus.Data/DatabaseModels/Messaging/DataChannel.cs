@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using System;
 using System.ComponentModel.DataAnnotations.Schema;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace GeoSensePlus.Data.DatabaseModels.Messaging;
 
@@ -27,6 +28,7 @@ public class DataChannelEntity : BaseEntity<int>
 [Table("data_channel", Schema = SchemaNames.messaging)]
 public class DataChannel : DataChannelEntity
 {
+    [JsonIgnore]    // ignored in web response, to avoid circular references
     public DataPoint DataPoint { get; set; } = null!;
 }
 

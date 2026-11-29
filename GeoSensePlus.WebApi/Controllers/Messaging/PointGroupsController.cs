@@ -1,7 +1,9 @@
 using GeoSensePlus.Core.Services;
+using GeoSensePlus.Data.DatabaseModels.Messaging;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 
 namespace GeoSensePlus.WebApi.Controllers.Messaging;
@@ -23,7 +25,7 @@ public class PointGroupsController : ControllerBase
     }
 
     [HttpPost]
-    public async Task<IActionResult> AddGroup([FromBody] AddGroupRequest request)
+    public async Task<ActionResult<PointGroup>> AddGroup([FromBody] AddGroupRequest request)
     {
         var group = await _service.AddGroupAsync(request.Name, request.ParentId);
         return Ok(group);
@@ -44,7 +46,7 @@ public class PointGroupsController : ControllerBase
     }
 
     [HttpGet("{id}/path")]
-    public async Task<IActionResult> GetGroupPath(int id)
+    public async Task<ActionResult<string>> GetGroupPath(int id)
     {
         var path = await _service.GetFullPathOfGroupAsync(id);
         return path == null ? NotFound() : Ok(path);
@@ -52,7 +54,7 @@ public class PointGroupsController : ControllerBase
 
     [Obsolete("Use GetGroupTree instead, API: GET api/point-groups/{id?}")]
     [HttpGet("{id}/subtree")]
-    public async Task<IActionResult> GetSubtree(int id)
+    public async Task<ActionResult<List<PointGroup>>> GetSubtree(int id)
     {
         var nodes = await _service.GetNestedTreeAsync(id);
         return Ok(nodes);
@@ -63,7 +65,7 @@ public class PointGroupsController : ControllerBase
     /// or all trees (forest) when <paramref name="id"/> is omitted.
     /// </summary>
     [HttpGet("{id?}")]
-    public async Task<IActionResult> GetGroupTree(int? id)
+    public async Task<ActionResult<List<PointGroup>>> GetGroupTree(int? id)
     {
         var nodes = await _service.GetNestedTreeAsync(id);
         return Ok(nodes);
