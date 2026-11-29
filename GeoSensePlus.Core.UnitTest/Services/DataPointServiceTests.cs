@@ -259,4 +259,61 @@ public class DataPointServiceTests
         // Assert
         Assert.Null(foundPoint);
     }
+
+    [Fact]
+    public async Task GetPointsByGroupAsync_ReturnsOnlyPointsOfThatGroup()
+    {
+        // Arrange - two groups with disjoint points
+        string rootName = $"Root_{Guid.NewGuid().ToString("N")[..6]}";
+        int group1Id, group2Id;
+        using (var arrangeContext = CreateTestContext())
+        {
+            var group1 = new PointGroup { Name = rootName };
+            var group2 = new PointGroup { Name = rootName + "B" };
+            var points1 = new[]
+            {
+                new DataPoint { Name = "P11", Parent = group1 },
+                new DataPoint { Name = "P12", Parent = group1 }
+            };
+            var points2 = new[] { new DataPoint { Name = "P21", Parent = group2 } };
+            arrangeContext.AddRange(group1, group2);
+            arrangeContext.AddRange(points1);
+            arrangeContext.AddRange(points2);
+            await arrangeContext.SaveChangesAsync();
+            group1Id = group1.Id;
+            group2Id = group2.Id;
+        }
+
+        // Act
+        List<DataPoint>? result1, result2;
+        using (var actContext = CreateTestContext())
+        {
+            var service = CreateService(actContext);
+            result1 = await service.GetPointsByGroupAsync(group1Id);
+            result2 = await service.GetPointsByGroupAsync(group2Id);
+        }
+
+        // Assert
+        Assert.NotNull(result1);
+        Assert.Equal(2, result1.Count);
+        Assert.All(result1, p => Assert.Equal(group1Id, p.ParentId));
+        Assert.NotNull(result2);
+        var single = Assert.Single(result2);
+        Assert.Equal(group2Id, single.ParentId);
+    }
+
+    [Fact]
+    public async Task GetPointsByGroupAsync_ReturnsNullForUnknownGroup()
+    {
+        // Act
+        List<DataPoint>? result;
+        using (var actContext = CreateTestContext())
+        {
+            var service = CreateService(actContext);
+            result = await service.GetPointsByGroupAsync(-1);
+        }
+
+        // Assert
+        Assert.Null(result);
+    }
 }

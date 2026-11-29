@@ -138,4 +138,40 @@ public class PointGroupServiceTests
             Assert.Contains($"A group with name '{rootName}' already exists", ex.Message);
         }
     }
+
+    /// <summary>
+    /// RemoveGroupAsync with default cascade must physically delete the subtree -
+    /// rows removed from the database, not soft-deleted via IsDeleted.
+    /// </summary>
+    [Fact]
+    public async Task RemoveGroupAsync_WithDefaultCascade_PhysicallyDeletesSubtree()
+    {
+        // Arrange
+        string rootName = $"Root_{Guid.NewGuid().ToString("N")[..6]}";
+        int rootId;
+        using (var arrangeContext = CreateTestContext())
+        {
+            var root = new PointGroup { Name = rootName };
+            var child = new PointGroup { Name = "Child", Parent = root };
+            arrangeContext.AddRange(root, child);
+            await arrangeContext.SaveChangesAsync();
+            rootId = root.Id;
+        }
+
+        // Act - cascade left at its default (true)
+        bool removed;
+        using (var actContext = CreateTestContext())
+        {
+            var service = CreateService(actContext);
+            removed = await service.RemoveGroupAsync(rootId, deleteWithChildren: true);
+        }
+
+        // Assert - rows are physically gone, not flagged
+        Assert.True(removed);
+        using (var assertContext = CreateTestContext())
+        {
+            Assert.False(await assertContext.Set<PointGroup>()
+                .AnyAsync(g => g.Id == rootId || g.ParentId == rootId));
+        }
+    }
 }

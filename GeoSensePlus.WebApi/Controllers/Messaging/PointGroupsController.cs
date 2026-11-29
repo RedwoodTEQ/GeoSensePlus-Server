@@ -15,48 +15,60 @@ namespace GeoSensePlus.WebApi.Controllers.Messaging;
 [Route("api/point-groups")]
 public class PointGroupsController : ControllerBase
 {
-    private readonly IPointGroupService _service;
+    private readonly IPointGroupService _groupService;
+    private readonly IDataPointService _pointService;
     ILogger<PointGroupsController> _logger;
 
-    public PointGroupsController(ILogger<PointGroupsController> logger, IPointGroupService service)
+    public PointGroupsController(ILogger<PointGroupsController> logger, IPointGroupService groupService, IDataPointService pointService)
     {
         _logger = logger;
-        _service = service;
+        _groupService = groupService;
+        _pointService = pointService;
     }
 
     [HttpPost]
     public async Task<ActionResult<PointGroup>> AddGroup([FromBody] AddGroupRequest request)
     {
-        var group = await _service.AddGroupAsync(request.Name, request.ParentId);
+        var group = await _groupService.AddGroupAsync(request.Name, request.ParentId);
         return Ok(group);
     }
 
     [HttpDelete("{id}")]
-    public async Task<IActionResult> RemoveGroup(int id, [FromQuery] bool deleteWithChildren = false, [FromQuery] bool cascade = false)
+    public async Task<IActionResult> RemoveGroup(int id, [FromQuery] bool deleteWithChildren = false, [FromQuery] bool cascade = true)
     {
-        var result = await _service.RemoveGroupAsync(id, deleteWithChildren, cascade);
+        var result = await _groupService.RemoveGroupAsync(id, deleteWithChildren, cascade);
         return result ? Ok() : NotFound();
     }
 
     [HttpPut("{id}/move")]
     public async Task<IActionResult> MoveGroup(int id, [FromBody] MoveGroupRequest request)
     {
-        var success = await _service.MoveGroupAsync(id, request.NewParentId);
+        var success = await _groupService.MoveGroupAsync(id, request.NewParentId);
         return success ? Ok() : NotFound();
     }
 
     [HttpGet("{id}/path")]
     public async Task<ActionResult<string>> GetGroupPath(int id)
     {
-        var path = await _service.GetFullPathOfGroupAsync(id);
+        var path = await _groupService.GetFullPathOfGroupAsync(id);
         return path == null ? NotFound() : Ok(path);
+    }
+
+    /// <summary>
+    /// Gets the data points directly under the group <paramref name="id"/>.
+    /// </summary>
+    [HttpGet("{id}/points")]
+    public async Task<ActionResult<List<DataPoint>>> GetPoints(int id)
+    {
+        var points = await _pointService.GetPointsByGroupAsync(id);
+        return points == null ? NotFound() : Ok(points);
     }
 
     [Obsolete("Use GetGroupTree instead, API: GET api/point-groups/{id?}")]
     [HttpGet("{id}/subtree")]
     public async Task<ActionResult<List<PointGroup>>> GetSubtree(int id)
     {
-        var nodes = await _service.GetNestedTreeAsync(id);
+        var nodes = await _groupService.GetNestedTreeAsync(id);
         return Ok(nodes);
     }
 
@@ -67,7 +79,7 @@ public class PointGroupsController : ControllerBase
     [HttpGet("{id?}")]
     public async Task<ActionResult<List<PointGroup>>> GetGroupTree(int? id)
     {
-        var nodes = await _service.GetNestedTreeAsync(id);
+        var nodes = await _groupService.GetNestedTreeAsync(id);
         return Ok(nodes);
     }
 }

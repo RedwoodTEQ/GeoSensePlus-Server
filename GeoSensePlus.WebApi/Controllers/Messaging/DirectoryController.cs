@@ -55,7 +55,7 @@ public class DirectoryController : ControllerBase // _todo: rename to PointsCont
 
     /// <summary>Moved to <see cref="PointGroupsController.RemoveGroup"/></summary>
     [HttpDelete("group/{id}")]
-    public async Task<IActionResult> RemoveGroup(int id, [FromQuery] bool deleteWithChildren = false, [FromQuery] bool cascade = false)
+    public async Task<IActionResult> RemoveGroup(int id, [FromQuery] bool deleteWithChildren = false, [FromQuery] bool cascade = true)
     {
         var result = await _groupService.RemoveGroupAsync(id, deleteWithChildren, cascade);
         return result ? Ok() : NotFound();

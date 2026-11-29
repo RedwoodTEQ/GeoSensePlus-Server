@@ -20,7 +20,7 @@ public interface IPointGroupService
     /// </summary>
     Task<List<PointGroup>> GetNestedTreeAsync(int? rootId = null);
     Task<bool> MoveGroupAsync(int groupId, int? newParentId);
-    Task<bool> RemoveGroupAsync(int id, bool deleteWithChildren = false, bool cascade = false);
+    Task<bool> RemoveGroupAsync(int id, bool deleteWithChildren = false, bool cascade = true);
 }
 
 public class PointGroupService : IPointGroupService
@@ -67,10 +67,10 @@ public class PointGroupService : IPointGroupService
     /// </summary>
     /// <param name="id">ID of group to remove</param>
     /// <param name="deleteWithChildren">If true, removes child groups recursively</param>
-    /// <param name="cascade">If true, physically deletes records. If false, marks as deleted.</param>
+    /// <param name="cascade">Defaults to true: physically deletes records. If false, soft-deletes by setting IsDeleted (reserved for future use, not the default)</param>
     /// <returns>True if group was found and removed</returns>
     /// <exception cref="InvalidOperationException">Thrown if group has children but deleteWithChildren=false</exception>
-    public async Task<bool> RemoveGroupAsync(int id, bool deleteWithChildren = false, bool cascade = false)
+    public async Task<bool> RemoveGroupAsync(int id, bool deleteWithChildren = false, bool cascade = true)
     {
         var group = await _context.Set<PointGroup>()
             .Include(g => g.Children)

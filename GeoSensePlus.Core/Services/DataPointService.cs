@@ -14,6 +14,7 @@ public interface IDataPointService
     Task<List<DataPoint>> AddPointsAsync(IEnumerable<string> names, int parentGroupId);
     Task<DataPoint> FindPointByPathAsync(string path);
     Task<string> GetFullPathOfPointAsync(int pointId);
+    Task<List<DataPoint>?> GetPointsByGroupAsync(int groupId);
     Task<bool> MovePointsAsync(IEnumerable<int> pointIds, int targetGroupId);
     Task<bool> RemovePointsAsync(IEnumerable<int> pointIds);
 }
@@ -161,5 +162,20 @@ public class DataPointService : IDataPointService
 
         await _context.SaveChangesAsync();
         return true;
+    }
+
+    /// <summary>
+    /// Gets all data points directly under a group
+    /// </summary>
+    /// <param name="groupId">ID of the parent group</param>
+    /// <returns>List of points of the group, or null if the group doesn't exist</returns>
+    public async Task<List<DataPoint>?> GetPointsByGroupAsync(int groupId)
+    {
+        if (!await _context.Set<PointGroup>().AnyAsync(g => g.Id == groupId))
+            return null;
+
+        return await _context.Set<DataPoint>()
+            .Where(p => p.ParentId == groupId)
+            .ToListAsync();
     }
 }
