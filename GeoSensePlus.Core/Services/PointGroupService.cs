@@ -14,6 +14,10 @@ public interface IPointGroupService
     Task<PointGroup> AddGroupAsync(string name, int? parentId = null);
     Task<PointGroup> FindGroupByPathAsync(string path);
     Task<string> GetFullPathOfGroupAsync(int groupId);
+    /// <summary>
+    /// Gets a nested tree structure starting from rootId, or all trees (forest) when rootId is null.
+    /// Data points are not included.
+    /// </summary>
     Task<List<PointGroup>> GetNestedTreeAsync(int? rootId = null);
     Task<bool> MoveGroupAsync(int groupId, int? newParentId);
     Task<bool> RemoveGroupAsync(int id, bool deleteWithChildren = false, bool cascade = false);
@@ -140,7 +144,7 @@ public class PointGroupService : IPointGroupService
     public async Task<string> GetFullPathOfGroupAsync(int groupId)
     {
         /**
-         * See comment in <see cref="GetAllChildGroupsFlatAsync(int?, bool)"/>
+         * See comment in <see cref="GetAllChildGroupsFlatAsync(int?)"/>
          */
         var sql = @"
             WITH RECURSIVE path_to_root AS (
@@ -165,7 +169,7 @@ public class PointGroupService : IPointGroupService
     /// </summary>
     /// <param name="rootId">ID of root group, or null to load all groups</param>
     /// <returns>List of all groups in subtree including root</returns>
-    private async Task<List<PointGroup>> GetAllChildGroupsFlatAsync(int? rootId, bool includePointValues = false)
+    private async Task<List<PointGroup>> GetAllChildGroupsFlatAsync(int? rootId)
     {
         /**
          * NOTE 1: Don't add ';' at the end of SQL queries in FromSqlRaw, otherwise when used with Include(),
@@ -199,29 +203,19 @@ public class PointGroupService : IPointGroupService
         var groupQuery = rootId.HasValue
             ? _context.Set<PointGroup>().FromSqlRaw(sql, rootId.Value)
             : _context.Set<PointGroup>();
-        List<PointGroup> groups;
-        if (includePointValues)
-        {
-            groups = await groupQuery
-                .Include(g => g.DataPoints)
-                    .ThenInclude(p => p.DataChannels)
-                .ToListAsync();
-        }
-        else
-        {
-            groups = await groupQuery.ToListAsync();
-        }
-        return groups;
+
+        return await groupQuery.ToListAsync();
     }
 
     /// <summary>
-    /// Gets a nested tree structure starting from rootId, or all trees (forest) when rootId is null
+    /// Gets a nested tree structure starting from rootId, or all trees (forest) when rootId is null.
+    /// Data points are not included; points are managed separately via <see cref="IDataPointService"/>.
     /// </summary>
     /// <param name="rootId">ID of root group, or null to return all root groups</param>
     /// <returns>List of root groups with Children populated</returns>
     public async Task<List<PointGroup>> GetNestedTreeAsync(int? rootId = null)
     {
-        var flat = await GetAllChildGroupsFlatAsync(rootId, true);
+        var flat = await GetAllChildGroupsFlatAsync(rootId);
         var dict = flat.ToDictionary(g => g.Id);
 
         foreach (var group in flat)

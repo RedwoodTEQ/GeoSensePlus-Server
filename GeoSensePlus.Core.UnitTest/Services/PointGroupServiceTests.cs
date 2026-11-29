@@ -38,12 +38,13 @@ public class PointGroupServiceTests
     /// <summary>
     /// Regression test for GetAllChildGroupsFlatAsync: the recursive CTE passed to FromSqlRaw must return
     /// ALL columns mapped on PointGroup, otherwise EF Core's composed projection fails with Postgres 42703
-    /// (e.g. "column g.created_at does not exist"). Exercises the Include/ThenInclude path as well.
+    /// (e.g. "column g.created_at does not exist").
+    /// Also verifies the tree contains groups only - data points must NOT be included.
     /// </summary>
     [Fact]
-    public async Task GetNestedTreeAsync_ReturnsSubtreeWithPointsAndChannels()
+    public async Task GetNestedTreeAsync_ReturnsSubtreeWithoutPoints()
     {
-        // Arrange
+        // Arrange - a point (with a channel) exists under the child group, to prove it is excluded
         int rootId;
         string rootName = $"Root_{Guid.NewGuid().ToString("N")[..6]}";
         using (var arrangeContext = CreateTestContext())
@@ -70,9 +71,8 @@ public class PointGroupServiceTests
         Assert.Equal(rootId, rootNode.Id);
         var childNode = Assert.Single(rootNode.Children);
         Assert.Equal("Child", childNode.Name);
-        var leafPoint = Assert.Single(childNode.DataPoints);
-        Assert.Equal("Leaf", leafPoint.Name);
-        _ = Assert.Single(leafPoint.DataChannels);
+        Assert.Empty(rootNode.DataPoints);
+        Assert.Empty(childNode.DataPoints);
     }
 
     /// <summary>
