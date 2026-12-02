@@ -105,10 +105,10 @@ namespace GeoSensePlus.Cli.Commands
             //while (Console.KeyAvailable);
         }
 
-        public async Task Client()
+        public async Task Client(string host, int port)
         {
-            await _mqttClient.ConnectAsync();
-            await _mqttClient.SubscribeTopic("hello");
+            var connection = await _mqttClient.ConnectAsync(host, port);
+            await connection.SubscribeTopic("hello");
             Console.ReadLine();
         }
     }

@@ -1,78 +1,72 @@
-﻿using MQTTnet;
-using MQTTnet.Formatter;
-using System;
+﻿using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace GeoSensePlus.Mqtt
 {
+    /// <summary>
+    /// Manages the lifetime of multiple simultaneous MQTT client connections.
+    /// </summary>
     public interface IMqttClientService
     {
-        Task ConnectAsync();
-        Task SubscribeTopic(string topic);
+        /// <summary>
+        /// Connects to a broker and returns the live connection.
+        /// When <paramref name="clientId"/> is omitted a unique one is generated
+        /// (client ids must be unique per broker, duplicates kick the older session).
+        /// </summary>
+        Task<MqttClientConnection> ConnectAsync(string host, int port, string clientId = null);
+
+        /// <summary>
+        /// Cleanly disconnects and disposes every live connection.
+        /// </summary>
+        Task DisconnectAllAsync();
+
+        /// <summary>
+        /// The currently live connections.
+        /// </summary>
+        IReadOnlyCollection<MqttClientConnection> Connections { get; }
     }
 
-    public class MqttClientService : IMqttClientService, IDisposable
+    public class MqttClientService : IMqttClientService
     {
-        IMqttClient mqttClient;
+        // keyed by client id; each connection deregisters itself when it closes
+        private readonly ConcurrentDictionary<string, MqttClientConnection> connections = new ConcurrentDictionary<string, MqttClientConnection>();
 
-        public async Task ConnectAsync()
+        public IReadOnlyCollection<MqttClientConnection> Connections => connections.Values.ToArray();
+
+        public async Task<MqttClientConnection> ConnectAsync(string host, int port, string clientId = null)
         {
-            // Create a new MQTT client.
-            mqttClient = new MqttClientFactory().CreateMqttClient();
-
-            // Create TCP based options using the builder.
-            var options = new MqttClientOptionsBuilder().WithClientId("Client1")
-                                                        .WithTcpServer("localhost", 1883) // mosquitto from docker compose
-                                                        //.WithWebSocketServer("broker.hivemq.com:8000/mqtt")
-                                                        //.WithCredentials("bud", "%spencer%")
-                                                        //.WithTls()
-                                                        //.WithCleanSession()
-                                                        .WithProtocolVersion(MqttProtocolVersion.V500)
-                                                        .Build();
-
-            // event handlers
-            mqttClient.ApplicationMessageReceivedAsync += e =>
+            if (clientId == null)
             {
-                Console.WriteLine("### RECEIVED APPLICATION MESSAGE ###");
-                Console.WriteLine($"+ Topic = {e.ApplicationMessage.Topic}");
-                Console.WriteLine($"+ Payload = {e.ApplicationMessage.ConvertPayloadToString()}");
-                Console.WriteLine($"+ QoS = {e.ApplicationMessage.QualityOfServiceLevel}");
-                Console.WriteLine($"+ Retain = {e.ApplicationMessage.Retain}");
-                Console.WriteLine();
-                return Task.CompletedTask;
-            };
+                clientId = $"client_{Guid.NewGuid():N}";
+            }
 
-            mqttClient.ConnectedAsync += e =>
+            var connection = new MqttClientConnection(host, port, clientId, c => connections.TryRemove(c.ClientId, out _));
+
+            // register before connecting so shutdown cannot miss a connecting client;
+            // deregister again when the connection fails
+            connections[clientId] = connection;
+            try
             {
-                Console.WriteLine("### CONNECTED WITH BROKER ###");
-                return Task.CompletedTask;
-            };
-
-            // Since v5 the client no longer throws when the broker rejects the
-            // connection (bad credentials etc.), so the result must be checked.
-            var result = await mqttClient.ConnectAsync(options, CancellationToken.None);
-            Console.WriteLine($"### CONNECT RESULT: {result.ResultCode} ###");
+                await connection.ConnectAsync();
+                return connection;
+            }
+            catch
+            {
+                connections.TryRemove(clientId, out _);
+                connection.Dispose();
+                throw;
+            }
         }
 
-        public async Task SubscribeTopic(string topic)
+        public async Task DisconnectAllAsync()
         {
-            var subscribeOptions = new MqttClientSubscribeOptionsBuilder()
-               .WithTopicFilter(topic)
-               //.WithAtLeastOnceQoS()
-               .Build();
-
-            var subscribeResult = await mqttClient.SubscribeAsync(subscribeOptions, CancellationToken.None);
-
-            Console.WriteLine("### SUBSCRIBED ###");
-            Console.WriteLine("### Result: " + subscribeResult.Items.FirstOrDefault()?.ResultCode);
-            Console.WriteLine("### Topic: " + subscribeResult.Items.FirstOrDefault()?.TopicFilter?.Topic);
-        }
-
-        public void Dispose()
-        {
-            mqttClient?.Dispose();
+            foreach (var connection in connections.Values.ToArray())
+            {
+                await connection.DisconnectAsync();
+            }
         }
     }
 }

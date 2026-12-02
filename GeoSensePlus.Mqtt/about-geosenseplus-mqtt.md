@@ -7,17 +7,17 @@ The library provides two independent pieces:
 | Service | What it is | Where it connects |
 |---|---|---|
 | `IMqttService` | An embedded MQTT broker (MQTTnet server) that the app hosts in-process | Listens on TCP **11883** |
-| `IMqttClientService` | A thin MQTT client wrapper for connecting to an external broker | Connects to the **mosquitto** container at `localhost:1883` |
+| `IMqttClientService` | A connection manager for multiple simultaneous MQTT clients | Creates connections to any broker on demand |
 
 ```
                      ┌─────────────────────────────┐
  GeoSensePlus.WebApi │  IMqttService (embedded     │  listens :11883
- (hosts the broker)  │  MQTTnet broker)            │◄── any external MQTT client
+ (hosts the broker)  │  MQTTnet broker)            │◄── MQTT clients (incl. one from IMqttClientService)
                      └─────────────────────────────┘
                      ┌─────────────────────────────┐
- any app part        │  IMqttClientService         │  connects :1883
- needing to consume  │  (MQTTnet client)           │──► mosquitto (docker compose)
-                     └─────────────────────────────┘
+ any app part        │  IMqttClientService         │  manages MqttClientConnection instances:
+ needing to consume  │  (connection manager)       │  startup: :11883 (embedded) + :1883 (mosquitto),
+                     └─────────────────────────────┘  more on demand via ConnectAsync(host, port)
 ```
 
 ## Registration
@@ -33,8 +33,8 @@ services.AddMqtt();
 This registers:
 
 - `IMqttService` → `MqttService` as a **singleton** — the embedded broker
-- `IMqttClientService` → `MqttClientService` as a **singleton** — connected automatically when the host starts
-- `MqttHostedService` — an `IHostedService` that starts/stops the embedded broker and connects/disconnects the MQTT client together with the host
+- `IMqttClientService` → `MqttClientService` as a **singleton** — the connection manager
+- `MqttHostedService` — an `IHostedService` that starts/stops the embedded broker and connects/disconnects the client connections together with the host
 
 ### In the CLI (no generic host)
 
@@ -82,32 +82,56 @@ public interface IMqttService
 }
 ```
 
-## Using the client (`IMqttClientService`)
+## Using the clients (`IMqttClientService`)
+
+`IMqttClientService` manages the lifetime of multiple simultaneous MQTT connections. Each connection is a `MqttClientConnection` wrapping exactly one MQTTnet client with its own client id, subscriptions and received-message handler.
 
 ```csharp
 public class MyConsumer
 {
-    private readonly IMqttClientService _mqttClient;
+    private readonly IMqttClientService _mqttClients;
 
-    public MyConsumer(IMqttClientService mqttClient)
+    public MyConsumer(IMqttClientService mqttClients)
     {
-        _mqttClient = mqttClient;
+        _mqttClients = mqttClients;
     }
 
     public async Task RunAsync()
     {
-        await _mqttClient.ConnectAsync();        // connects to localhost:1883 (mosquitto), prints the CONNACK result code
-        await _mqttClient.SubscribeTopic("hello"); // prints the subscribe result code per topic filter
-        // received messages are printed to the console (topic, payload, QoS, retain)
+        // connect anywhere, on demand; client id is generated when omitted
+        MqttClientConnection connection = await _mqttClients.ConnectAsync("localhost", 1883);
+        await connection.SubscribeTopic("hello");
+
+        // ... later:
+        await connection.DisconnectAsync();    // clean disconnect, removes itself from the manager
     }
+}
+```
+
+When the host starts, `MqttHostedService` creates two startup connections (hardcoded for now):
+
+- `localhost:11883` — the embedded broker started just before
+- `localhost:1883` — the mosquitto container from docker compose
+
+A failure to connect one of them is logged as a warning and does not prevent host startup or the other connection. On shutdown all live connections are cleanly disconnected, then the broker stops.
+
+API surface:
+
+```csharp
+public interface IMqttClientService
+{
+    Task<MqttClientConnection> ConnectAsync(string host, int port, string clientId = null);
+    Task DisconnectAllAsync();
+    IReadOnlyCollection<MqttClientConnection> Connections { get; }
 }
 ```
 
 Notes:
 
-- When the host starts, `MqttHostedService` connects the client automatically (a connect failure is logged as a warning and does not prevent the host from starting). Applications that resolve `IMqttClientService` get the already-connected singleton — call `ConnectAsync` only if you manage the lifetime yourself (as the CLI's `mqtt client` command does).
+- Subscriptions live on the **connection**, not the manager — each `MqttClientConnection` only receives the topics it subscribed to.
+- Client ids must be unique per broker (duplicate ids kick the older session off); pass an explicit `clientId` or let the manager generate one.
 - Since MQTTnet v5 the client no longer throws when the broker *rejects* a connection (bad credentials etc.); it only throws when the broker is unreachable. Check the printed connect result code to detect rejections.
-- Hardcoded for now: broker address `localhost:1883`, client id `Client1`, protocol MQTT v5.0.
+- Hardcoded for now: protocol MQTT v5.0, the two startup connections listed above.
 
 ## Trying it out
 
@@ -122,12 +146,17 @@ Then use the CLI (`GeoSensePlus.Cli`) — the `MqttCommand` exposes two commands
 | Command | What it does |
 |---|---|
 | `mqtt server` | Starts the embedded broker on 11883 and publishes test messages to topic `hello` until `q` is pressed |
-| `mqtt client` | Connects to mosquitto on 1883 and subscribes to topic `hello` |
+| `mqtt client <host> <port>` | Connects a client to the given broker and subscribes to topic `hello` |
 
-The client talks to **mosquitto**, not to the embedded broker, so to see messages flow end-to-end pair `mqtt client` with a publisher on mosquitto, e.g.:
+Examples:
+
+```
+mqtt client localhost 1883     # connect to mosquitto
+mqtt client localhost 11883    # connect to the embedded broker (run 'mqtt server' in another terminal)
+```
+
+To see messages flow end-to-end on mosquitto, pair `mqtt client localhost 1883` with a publisher:
 
 ```
 mosquitto_pub -h localhost -p 1883 -t hello -m "test message"
 ```
-
-(or `mosquitto_sub -t hello` on 1883 to consume what the app publishes elsewhere).

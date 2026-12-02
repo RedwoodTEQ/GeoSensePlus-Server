@@ -23,22 +23,25 @@ namespace GeoSensePlus.Mqtt
         {
             await _mqttService.StartAsync();
 
-            // The client is not critical for host startup: when the broker (mosquitto)
-            // is not reachable the host still starts, it just won't receive messages.
+            await ConnectStartupClient("localhost", 11883);     // embedded broker
+            await ConnectStartupClient("localhost", 1883);      // mosquitto from docker compose
+        }
+
+        private async Task ConnectStartupClient(string host, int port)
+        {
             try
             {
-                await _mqttClientService.ConnectAsync();
+                await _mqttClientService.ConnectAsync(host, port);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "MQTT client failed to connect, messages will not be received.");
+                _logger.LogWarning(ex, $"MQTT client failed to connect to {host}:{port}, no messages will be received from it.");
             }
         }
 
         public async Task StopAsync(CancellationToken cancellationToken)
         {
-            // non-clean disconnect; the client wrapper is disposed on shutdown
-            (_mqttClientService as IDisposable)?.Dispose();
+            await _mqttClientService.DisconnectAllAsync();
             await _mqttService.StopAsync();
         }
 
