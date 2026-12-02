@@ -24,6 +24,12 @@ namespace GeoSensePlus.Mqtt
         Task DisconnectAllAsync();
 
         /// <summary>
+        /// Cleanly disconnects the connection with the given client id.
+        /// Returns false when no such live connection exists.
+        /// </summary>
+        Task<bool> DisconnectAsync(string clientId);
+
+        /// <summary>
         /// The currently live connections.
         /// </summary>
         IReadOnlyCollection<MqttClientConnection> Connections { get; }
@@ -67,6 +73,17 @@ namespace GeoSensePlus.Mqtt
             {
                 await connection.DisconnectAsync();
             }
+        }
+
+        public async Task<bool> DisconnectAsync(string clientId)
+        {
+            // remove first so the connection's own deregister callback is a no-op
+            if (connections.TryRemove(clientId, out var connection))
+            {
+                await connection.DisconnectAsync();
+                return true;
+            }
+            return false;
         }
     }
 }

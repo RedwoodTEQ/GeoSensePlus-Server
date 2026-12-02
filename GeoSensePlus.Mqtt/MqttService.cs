@@ -2,16 +2,25 @@
 using MQTTnet;
 using MQTTnet.Server;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace GeoSensePlus.Mqtt
 {
+    /// <summary>
+    /// A client currently connected to the embedded broker.
+    /// </summary>
+    public record MqttBrokerClient(string ClientId, string Endpoint, DateTime ConnectedAt);
+
     public interface IMqttService
     {
         int Port { get; }
+        bool IsStarted { get; }
         Task StartAsync();
         Task StopAsync();
         Task PublishAsync(string topic, string message);
+        Task<IReadOnlyList<MqttBrokerClient>> GetClientsAsync();
     }
 
     public class MqttService : IMqttService
@@ -26,6 +35,8 @@ namespace GeoSensePlus.Mqtt
         }
 
         public int Port => _port;
+
+        public bool IsStarted => _mqttServer?.IsStarted ?? false;
 
         private void InitEventHandlers(MqttServer svr)
         {
@@ -61,6 +72,12 @@ namespace GeoSensePlus.Mqtt
 
         public Task StartAsync()
         {
+            // start is idempotent: re-binding the port while already listening would fail
+            if (IsStarted)
+            {
+                return Task.CompletedTask;
+            }
+
             // The port for the default endpoint is 1883.
             // The default endpoint is NOT encrypted!
             var optionsBuilder = new MqttServerOptionsBuilder()
@@ -79,8 +96,27 @@ namespace GeoSensePlus.Mqtt
 
         public async Task StopAsync()
         {
+            // stop is idempotent: stopping/disposing twice would throw
+            if (!IsStarted)
+            {
+                return;
+            }
+
             await _mqttServer.StopAsync();
             _mqttServer.Dispose();
+            _mqttServer = null;
+        }
+
+        public async Task<IReadOnlyList<MqttBrokerClient>> GetClientsAsync()
+        {
+            if (!IsStarted)
+            {
+                return Array.Empty<MqttBrokerClient>();
+            }
+
+            var clients = await _mqttServer.GetClientsAsync();
+            return clients.Select(c => new MqttBrokerClient(c.Id, c.RemoteEndPoint?.ToString() ?? "", c.ConnectedTimestamp))
+                          .ToList();
         }
 
         public async Task PublishAsync(string topic, string message)

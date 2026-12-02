@@ -42,7 +42,29 @@ namespace GeoSensePlus.Mqtt
 
             // Create a new MQTT client.
             mqttClient = new MqttClientFactory().CreateMqttClient();
+
+            // When the connection is dropped by the broker or the network,
+            // mark closed and deregister from the manager. Local closes
+            // (DisconnectAsync/Dispose) set the flag first and deregister
+            // themselves, so this never fires twice.
+            mqttClient.DisconnectedAsync += e =>
+            {
+                if (!closed)
+                {
+                    closed = true;
+                    onClosed?.Invoke(this);
+                    // dispose off the event thread; disposing from inside the
+                    // handler can deadlock the client's processing loop
+                    _ = Task.Run(() => mqttClient.Dispose());
+                }
+                return Task.CompletedTask;
+            };
         }
+
+        /// <summary>
+        /// Whether the underlying MQTT connection is currently established.
+        /// </summary>
+        public bool IsConnected => mqttClient.IsConnected;
 
         public async Task ConnectAsync()
         {

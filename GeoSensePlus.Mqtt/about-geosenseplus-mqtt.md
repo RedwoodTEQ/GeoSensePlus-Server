@@ -133,6 +133,40 @@ Notes:
 - Since MQTTnet v5 the client no longer throws when the broker *rejects* a connection (bad credentials etc.); it only throws when the broker is unreachable. Check the printed connect result code to detect rejections.
 - Hardcoded for now: protocol MQTT v5.0, the two startup connections listed above.
 
+## Status & control API (GeoSensePlus.WebApi)
+
+`MqttController` exposes the MQTT runtime over REST — status as well as on/off control:
+
+| Route | Verb | Effect |
+|---|---|---|
+| `api/mqtt/status` | GET | Status snapshot of the broker and all client connections |
+| `api/mqtt/broker/start` | POST | Start the embedded broker (idempotent) |
+| `api/mqtt/broker/stop` | POST | Stop the embedded broker (idempotent) |
+| `api/mqtt/clients` | POST | Connect a new client: body `{ "host": "...", "port": 1883, "clientId": "..." }` (`clientId` optional) — the runtime equivalent of the hardcoded startup connections, e.g. to retry mosquitto after it comes up |
+| `api/mqtt/clients/{clientId}` | DELETE | Cleanly disconnect that client connection |
+
+Status response example:
+
+```json
+{
+  "broker": {
+    "running": true,
+    "port": 11883,
+    "clients": [ { "clientId": "client_ab12…", "endpoint": "127.0.0.1:53122", "connectedAt": "2026-12-03T10:15:00" } ]
+  },
+  "clientConnections": [
+    { "clientId": "client_ab12…", "host": "localhost", "port": 11883, "connected": true },
+    { "clientId": "client_cd34…", "host": "localhost", "port": 1883, "connected": true }
+  ]
+}
+```
+
+Notes:
+
+- "The embedded connection is working" = `broker.running` is true **and** the `clientConnections` entry on the broker port reports `connected: true`.
+- Stopping the broker does not disconnect the app's own clients — they independently report `connected: false` (and a connection dropped by the broker side is automatically removed from the list).
+- Connections killed by the broker/network deregister themselves automatically; `DisconnectAllAsync`/`DELETE` are for locally initiated shutdowns.
+
 ## Trying it out
 
 Start mosquitto (from the repo root):
