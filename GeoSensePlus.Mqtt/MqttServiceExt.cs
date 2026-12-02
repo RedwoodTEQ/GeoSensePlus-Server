@@ -11,7 +11,9 @@ namespace GeoSensePlus.Mqtt
         public static void AddMqtt(this IServiceCollection services)
         {
             services.AddSingleton<IMqttService, MqttService>();
-            services.AddTransient<IMqttClientService, MqttClientService>();
+            // Singleton on purpose: MqttHostedService connects the client when the host
+            // starts, and all consumers must share that connected instance.
+            services.AddSingleton<IMqttClientService, MqttClientService>();
             services.AddHostedService<MqttHostedService>();
         }
     }

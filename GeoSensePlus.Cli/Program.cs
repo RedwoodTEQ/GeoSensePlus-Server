@@ -26,7 +26,7 @@ namespace GeoSensePlus.Cli
                 services.AddFirestoreServices();
                 services.AddLogging(c => c.AddConsole());
                 services.AddTransient<IMqttService, MqttService>();
-                services.AddTransient<IMqttClientService, MqttClientService>();
+                services.AddSingleton<IMqttClientService, MqttClientService>();
                 services.AddInfluxDb(new InfluxDbSetting
                 {
                     Token = "ky6JucdlHoiCsDta7BxaagInhk33L9D52sK63CzAYB3S5Ptvvxpqdmn133eq-bWQ31uhH06Kkk7mmwFyhFKfuQ=="
