@@ -24,8 +24,20 @@ services:
       - geosenseplusnetwork
     # restart: unless-stopped
 
+  mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: "gsp_mosquitto"
+    ports:
+      - 1883:1883
+    volumes:
+      - ./configuration/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    networks:
+      - geosenseplusnetwork
+    # restart: unless-stopped
+
 networks:
   geosenseplusnetwork:
 
-#volumes:
-#  postgresql-data-17:
+volumes:
+  mosquitto-data:

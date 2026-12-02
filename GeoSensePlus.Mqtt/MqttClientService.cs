@@ -1,72 +1,89 @@
-﻿using MQTTnet;
-using MQTTnet.Client;
-using MQTTnet.Implementations;
-using System;
+﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 
 namespace GeoSensePlus.Mqtt
 {
+    /// <summary>
+    /// Manages the lifetime of multiple simultaneous MQTT client connections.
+    /// </summary>
     public interface IMqttClientService
     {
-        Task ConnectAsync();
-        Task SubscribeTopic(string topic);
+        /// <summary>
+        /// Connects to a broker and returns the live connection.
+        /// When <paramref name="clientId"/> is omitted a unique one is generated
+        /// (client ids must be unique per broker, duplicates kick the older session).
+        /// </summary>
+        Task<MqttClientConnection> ConnectAsync(string host, int port, string clientId = null);
+
+        /// <summary>
+        /// Cleanly disconnects and disposes every live connection.
+        /// </summary>
+        Task DisconnectAllAsync();
+
+        /// <summary>
+        /// Cleanly disconnects the connection with the given client id.
+        /// Returns false when no such live connection exists.
+        /// </summary>
+        Task<bool> DisconnectAsync(string clientId);
+
+        /// <summary>
+        /// The currently live connections.
+        /// </summary>
+        IReadOnlyCollection<MqttClientConnection> Connections { get; }
     }
 
     public class MqttClientService : IMqttClientService
     {
-        IMqttClient mqttClient;
+        // keyed by client id; each connection deregisters itself when it closes
+        private readonly ConcurrentDictionary<string, MqttClientConnection> connections = new ConcurrentDictionary<string, MqttClientConnection>();
 
-        public async Task ConnectAsync()
+        public IReadOnlyCollection<MqttClientConnection> Connections => connections.Values.ToArray();
+
+        public async Task<MqttClientConnection> ConnectAsync(string host, int port, string clientId = null)
         {
-            // Create a new MQTT client.
-            mqttClient = new MqttFactory().CreateMqttClient();
-
-            // Create TCP based options using the builder.
-            var options = new MqttClientOptionsBuilder().WithClientId("Client1")
-                                                        .WithTcpServer("localhost", 11883)
-                                                        //.WithWebSocketServer("broker.hivemq.com:8000/mqtt")
-                                                        //.WithCredentials("bud", "%spencer%")
-                                                        //.WithTls()
-                                                        //.WithCleanSession()
-                                                        .Build();
-
-            // event handlers
-            mqttClient.ApplicationMessageReceivedAsync += e =>
+            if (clientId == null)
             {
-                Console.WriteLine("### RECEIVED APPLICATION MESSAGE ###");
-                Console.WriteLine($"+ Topic = {e.ApplicationMessage.Topic}");
-                Console.WriteLine($"+ Payload = {Encoding.UTF8.GetString(e.ApplicationMessage.Payload)}");
-                Console.WriteLine($"+ QoS = {e.ApplicationMessage.QualityOfServiceLevel}");
-                Console.WriteLine($"+ Retain = {e.ApplicationMessage.Retain}");
-                Console.WriteLine();
-                return Task.CompletedTask;
-            };
+                clientId = $"client_{Guid.NewGuid():N}";
+            }
 
-            mqttClient.ConnectedAsync += e =>
+            var connection = new MqttClientConnection(host, port, clientId, c => connections.TryRemove(c.ClientId, out _));
+
+            // register before connecting so shutdown cannot miss a connecting client;
+            // deregister again when the connection fails
+            connections[clientId] = connection;
+            try
             {
-                Console.WriteLine("### CONNECTED WITH BROKER ###");
-                return Task.CompletedTask;
-            };
-
-            // connect
-            await mqttClient.ConnectAsync(options);
+                await connection.ConnectAsync();
+                return connection;
+            }
+            catch
+            {
+                connections.TryRemove(clientId, out _);
+                connection.Dispose();
+                throw;
+            }
         }
 
-        public async Task SubscribeTopic(string topic)
+        public async Task DisconnectAllAsync()
         {
-            Console.WriteLine(mqttClient != null);
-            //var subscribeResult = await mqttClient.SubscribeAsync(new TopicFilterBuilder()
-            var subscribeResult = await mqttClient.SubscribeAsync(new MqttTopicFilterBuilder()
-               .WithTopic(topic)
-               //.WithQualityOfServiceLevel(MqttQualityOfServiceLevel.AtLeastOnce)
-               .Build());
+            foreach (var connection in connections.Values.ToArray())
+            {
+                await connection.DisconnectAsync();
+            }
+        }
 
-            Console.WriteLine("### SUBSCRIBED ###");
-            Console.WriteLine("### Result: " + subscribeResult.Items.FirstOrDefault()?.ResultCode);
-            Console.WriteLine("### Result: " + subscribeResult.Items.FirstOrDefault()?.TopicFilter);
+        public async Task<bool> DisconnectAsync(string clientId)
+        {
+            // remove first so the connection's own deregister callback is a no-op
+            if (connections.TryRemove(clientId, out var connection))
+            {
+                await connection.DisconnectAsync();
+                return true;
+            }
+            return false;
         }
     }
 }

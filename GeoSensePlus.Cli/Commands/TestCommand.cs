@@ -83,32 +83,32 @@ namespace GeoSensePlus.Cli.Commands
     [Help("MQTT test")]
     public class MqttCommand
     { 
-        readonly IMqttService _mqttService;
+        readonly IMqttBrokerService _mqttBrokerService;
         readonly IMqttClientService _mqttClient;
 
-        public MqttCommand(IMqttService mqttService, IMqttClientService mqttClient)
+        public MqttCommand(IMqttBrokerService mqttBrokerService, IMqttClientService mqttClient)
         {
-            _mqttService = mqttService;
+            _mqttBrokerService = mqttBrokerService;
             _mqttClient = mqttClient;
         }
 
         public async Task Server()
         {
-            await _mqttService.StartAsync();
+            await _mqttBrokerService.StartAsync();
 
             int count = 1;
             do
             {
-                await _mqttService.PublishAsync("hello", $"test message {count++}");
+                await _mqttBrokerService.PublishAsync("hello", $"test message {count++}");
             }
             while (Console.ReadKey().KeyChar != 'q');
             //while (Console.KeyAvailable);
         }
 
-        public async Task Client()
+        public async Task Client(string host, int port)
         {
-            await _mqttClient.ConnectAsync();
-            await _mqttClient.SubscribeTopic("hello");
+            var connection = await _mqttClient.ConnectAsync(host, port);
+            await connection.SubscribeTopic("hello");
             Console.ReadLine();
         }
     }
