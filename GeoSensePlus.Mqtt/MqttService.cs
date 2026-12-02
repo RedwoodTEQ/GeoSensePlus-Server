@@ -2,8 +2,6 @@
 using MQTTnet;
 using MQTTnet.Server;
 using System;
-using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace GeoSensePlus.Mqtt
@@ -22,7 +20,7 @@ namespace GeoSensePlus.Mqtt
         private MqttServer _mqttServer;
         private readonly ILogger _logger;
 
-        public MqttService(ILogger<MqttHostedService> logger)
+        public MqttService(ILogger<MqttService> logger)
         {
             _logger = logger;
         }
@@ -34,7 +32,7 @@ namespace GeoSensePlus.Mqtt
             svr.InterceptingPublishAsync += e => {
                 var clientId = e.ClientId;
                 var topic = e.ApplicationMessage.Topic;
-                var payload = Encoding.UTF8.GetString(e.ApplicationMessage.Payload);
+                var payload = e.ApplicationMessage.ConvertPayloadToString();
                 _logger.LogInformation($"MQTT client [{clientId}] published to topic [{topic}] with payload: [{payload}]");
                 return Task.CompletedTask;
             };
@@ -44,17 +42,18 @@ namespace GeoSensePlus.Mqtt
                 return Task.CompletedTask;
             };
 
-            svr.ClientDisconnectedAsync += e=> { 
-                _logger.LogInformation(e.ClientId + " Disonnected.");
+            svr.ClientDisconnectedAsync += e=> {
+                _logger.LogInformation(e.ClientId + " Disconnected.");
                 return Task.CompletedTask;
             };
 
             svr.ClientSubscribedTopicAsync += e => {
-                _logger.LogInformation(e.ClientId + " subscribed to " + e.TopicFilter);
+                // Since v5 TopicFilter is an MqttTopicFilter object instead of a raw string
+                _logger.LogInformation(e.ClientId + " subscribed to " + e.TopicFilter.Topic);
                 return Task.CompletedTask;
             };
 
-            svr.ClientUnsubscribedTopicAsync += e => { 
+            svr.ClientUnsubscribedTopicAsync += e => {
                 _logger.LogInformation(e.ClientId + " unsubscribed to " + e.TopicFilter);
                 return Task.CompletedTask;
             };
@@ -71,7 +70,7 @@ namespace GeoSensePlus.Mqtt
                 .Build();
 
 
-            _mqttServer = new MqttFactory().CreateMqttServer(optionsBuilder);
+            _mqttServer = new MqttServerFactory().CreateMqttServer(optionsBuilder);
             InitEventHandlers(_mqttServer);
 
             Console.WriteLine($"MQTT service (over TCP) listening on port {_port}");
