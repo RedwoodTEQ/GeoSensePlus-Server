@@ -8,20 +8,20 @@ namespace GeoSensePlus.Mqtt
 {
     public class MqttHostedService : IHostedService, IDisposable
     {
-        private readonly IMqttService _mqttService;
+        private readonly IMqttBrokerService _mqttBrokerService;
         private readonly IMqttClientService _mqttClientService;
         private readonly ILogger _logger;
 
-        public MqttHostedService(IMqttService mqttService, IMqttClientService mqttClientService, ILogger<MqttHostedService> logger)
+        public MqttHostedService(IMqttBrokerService mqttBrokerService, IMqttClientService mqttClientService, ILogger<MqttHostedService> logger)
         {
-            _mqttService = mqttService;
+            _mqttBrokerService = mqttBrokerService;
             _mqttClientService = mqttClientService;
             _logger = logger;
         }
 
         public async Task StartAsync(CancellationToken cancellationToken)
         {
-            await _mqttService.StartAsync();
+            await _mqttBrokerService.StartAsync();
 
             await ConnectStartupClient("localhost", 11883);     // embedded broker
             await ConnectStartupClient("localhost", 1883);      // mosquitto from docker compose
@@ -42,7 +42,7 @@ namespace GeoSensePlus.Mqtt
         public async Task StopAsync(CancellationToken cancellationToken)
         {
             await _mqttClientService.DisconnectAllAsync();
-            await _mqttService.StopAsync();
+            await _mqttBrokerService.StopAsync();
         }
 
         public void Dispose()

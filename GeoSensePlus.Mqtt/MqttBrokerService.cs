@@ -13,7 +13,7 @@ namespace GeoSensePlus.Mqtt
     /// </summary>
     public record MqttBrokerClient(string ClientId, string Endpoint, DateTime ConnectedAt);
 
-    public interface IMqttService
+    public interface IMqttBrokerService
     {
         int Port { get; }
         bool IsStarted { get; }
@@ -23,13 +23,13 @@ namespace GeoSensePlus.Mqtt
         Task<IReadOnlyList<MqttBrokerClient>> GetClientsAsync();
     }
 
-    public class MqttService : IMqttService
+    public class MqttBrokerService : IMqttBrokerService
     {
         private const int _port = 11883;
         private MqttServer _mqttServer;
         private readonly ILogger _logger;
 
-        public MqttService(ILogger<MqttService> logger)
+        public MqttBrokerService(ILogger<MqttBrokerService> logger)
         {
             _logger = logger;
         }

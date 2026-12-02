@@ -6,17 +6,17 @@ The library provides two independent pieces:
 
 | Service | What it is | Where it connects |
 |---|---|---|
-| `IMqttService` | An embedded MQTT broker (MQTTnet server) that the app hosts in-process | Listens on TCP **11883** |
-| `IMqttClientService` | A connection manager for multiple simultaneous MQTT clients | Creates connections to any broker on demand |
+| `IMqttBrokerService` | An embedded MQTT broker (MQTTnet server) that the app hosts in-process | Listens on TCP **11883** |
+| `IMqttClientService` | A manager for the **outbound clients** this app creates | Connects to any broker on demand (embedded or external) |
 
 ```
                      ┌─────────────────────────────┐
- GeoSensePlus.WebApi │  IMqttService (embedded     │  listens :11883
- (hosts the broker)  │  MQTTnet broker)            │◄── MQTT clients (incl. one from IMqttClientService)
+ GeoSensePlus.WebApi │  IMqttBrokerService         │  listens :11883
+ (hosts the broker)  │  (embedded MQTTnet broker)  │◄── broker clients (incl. an outbound one)
                      └─────────────────────────────┘
                      ┌─────────────────────────────┐
- any app part        │  IMqttClientService         │  manages MqttClientConnection instances:
- needing to consume  │  (connection manager)       │  startup: :11883 (embedded) + :1883 (mosquitto),
+ any app part        │  IMqttClientService         │  manages outbound MqttClientConnection instances:
+ needing to consume  │  (outbound client manager)  │  startup: :11883 (embedded) + :1883 (mosquitto),
                      └─────────────────────────────┘  more on demand via ConnectAsync(host, port)
 ```
 
@@ -32,8 +32,8 @@ services.AddMqtt();
 
 This registers:
 
-- `IMqttService` → `MqttService` as a **singleton** — the embedded broker
-- `IMqttClientService` → `MqttClientService` as a **singleton** — the connection manager
+- `IMqttBrokerService` → `MqttBrokerService` as a **singleton** — the embedded broker
+- `IMqttClientService` → `MqttClientService` as a **singleton** — the outbound client manager
 - `MqttHostedService` — an `IHostedService` that starts/stops the embedded broker and connects/disconnects the client connections together with the host
 
 ### In the CLI (no generic host)
@@ -41,11 +41,11 @@ This registers:
 `GeoSensePlus.Cli` registers the services directly, without the hosted service, so the broker must be started manually (see `mqtt server` below):
 
 ```csharp
-services.AddTransient<IMqttService, MqttService>();
+services.AddTransient<IMqttBrokerService, MqttBrokerService>();
 services.AddSingleton<IMqttClientService, MqttClientService>();
 ```
 
-## Using the embedded broker (`IMqttService`)
+## Using the embedded broker (`IMqttBrokerService`)
 
 The broker starts automatically with the host (via `MqttHostedService`) and logs all broker activity through `ILogger`: client connect/disconnect, topic subscribe/unsubscribe, and every published message (client id, topic, payload).
 
@@ -54,9 +54,9 @@ Publishing a message to all subscribers of a topic (the message is injected dire
 ```csharp
 public class MessageController : ControllerBase
 {
-    private readonly IMqttService _mqttSvc;
+    private readonly IMqttBrokerService _mqttSvc;
 
-    public MessageController(IMqttService mqttSvc)
+    public MessageController(IMqttBrokerService mqttSvc)
     {
         _mqttSvc = mqttSvc;
     }
@@ -73,18 +73,20 @@ public class MessageController : ControllerBase
 API surface:
 
 ```csharp
-public interface IMqttService
+public interface IMqttBrokerService
 {
     int Port { get; }                          // 11883
-    Task StartAsync();                         // start listening on the configured port
-    Task StopAsync();                          // stop and dispose the broker
+    bool IsStarted { get; }                    // whether the broker is listening
+    Task StartAsync();                         // start listening on the configured port (idempotent)
+    Task StopAsync();                          // stop and dispose the broker (idempotent)
     Task PublishAsync(string topic, string message);  // inject a message at the broker
+    Task<IReadOnlyList<MqttBrokerClient>> GetClientsAsync();  // clients connected to this broker
 }
 ```
 
-## Using the clients (`IMqttClientService`)
+## Using the outbound clients (`IMqttClientService`)
 
-`IMqttClientService` manages the lifetime of multiple simultaneous MQTT connections. Each connection is a `MqttClientConnection` wrapping exactly one MQTTnet client with its own client id, subscriptions and received-message handler.
+`IMqttClientService` manages the lifetime of multiple simultaneous **outbound clients** — the connections this app creates toward brokers (the embedded one and external ones such as mosquitto). Each is a `MqttClientConnection` wrapping exactly one MQTTnet client with its own client id, subscriptions and received-message handler. This is distinct from the *broker clients* — foreign clients connected **to** the embedded broker, listed via `IMqttBrokerService.GetClientsAsync()`.
 
 ```csharp
 public class MyConsumer
@@ -135,15 +137,20 @@ Notes:
 
 ## Status & control API (GeoSensePlus.WebApi)
 
-`MqttController` exposes the MQTT runtime over REST — status as well as on/off control:
+`MqttController` exposes the MQTT runtime over REST — status as well as on/off control. Two kinds of clients are distinguished:
+
+- **broker clients** — foreign clients connected *to* the embedded broker (they connect in)
+- **outbound clients** — client connections *this app creates* toward brokers (embedded or external)
 
 | Route | Verb | Effect |
 |---|---|---|
-| `api/mqtt/status` | GET | Status snapshot of the broker and all client connections |
+| `api/mqtt/status` | GET | Full status snapshot (JSON below) |
+| `api/mqtt/broker/clients` | GET | List the broker clients (connected to the embedded broker) |
 | `api/mqtt/broker/start` | POST | Start the embedded broker (idempotent) |
 | `api/mqtt/broker/stop` | POST | Stop the embedded broker (idempotent) |
-| `api/mqtt/clients` | POST | Connect a new client: body `{ "host": "...", "port": 1883, "clientId": "..." }` (`clientId` optional) — the runtime equivalent of the hardcoded startup connections, e.g. to retry mosquitto after it comes up |
-| `api/mqtt/clients/{clientId}` | DELETE | Cleanly disconnect that client connection |
+| `api/mqtt/outbound-clients` | GET | List the outbound clients this app created |
+| `api/mqtt/outbound-clients` | POST | Connect a new outbound client: body `{ "host": "...", "port": 1883, "clientId": "..." }` (`clientId` optional) — the runtime equivalent of the hardcoded startup connections, e.g. to retry mosquitto after it comes up |
+| `api/mqtt/outbound-clients/{clientId}` | DELETE | Cleanly disconnect that outbound client |
 
 Status response example:
 
@@ -152,9 +159,9 @@ Status response example:
   "broker": {
     "running": true,
     "port": 11883,
-    "clients": [ { "clientId": "client_ab12…", "endpoint": "127.0.0.1:53122", "connectedAt": "2026-12-03T10:15:00" } ]
+    "brokerClients": [ { "clientId": "client_ab12…", "endpoint": "127.0.0.1:53122", "connectedAt": "2026-12-03T10:15:00" } ]
   },
-  "clientConnections": [
+  "outboundClients": [
     { "clientId": "client_ab12…", "host": "localhost", "port": 11883, "connected": true },
     { "clientId": "client_cd34…", "host": "localhost", "port": 1883, "connected": true }
   ]
@@ -163,9 +170,9 @@ Status response example:
 
 Notes:
 
-- "The embedded connection is working" = `broker.running` is true **and** the `clientConnections` entry on the broker port reports `connected: true`.
-- Stopping the broker does not disconnect the app's own clients — they independently report `connected: false` (and a connection dropped by the broker side is automatically removed from the list).
-- Connections killed by the broker/network deregister themselves automatically; `DisconnectAllAsync`/`DELETE` are for locally initiated shutdowns.
+- "The embedded connection is working" = `broker.running` is true **and** the `outboundClients` entry on the broker port reports `connected: true`.
+- Stopping the broker does not disconnect the app's outbound clients — they independently report `connected: false` (and the one pointing at the stopped broker is automatically removed from the list).
+- Outbound clients killed by the broker/network deregister themselves automatically; `DisconnectAllAsync`/`DELETE` are for locally initiated shutdowns.
 
 ## Trying it out
 

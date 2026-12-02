@@ -28,9 +28,9 @@ namespace GeoSensePlus.WebApi.Controllers.Messaging
     public class MessageController : ControllerBase
     {
         private readonly IMessageEngine _messageEngine;
-        private IMqttService _mqttSvc;
+        private IMqttBrokerService _mqttSvc;
 
-        public MessageController(IMessageEngine messageEngine, IMqttService mqttSvc)
+        public MessageController(IMessageEngine messageEngine, IMqttBrokerService mqttSvc)
         {
             _messageEngine = messageEngine;
             _mqttSvc = mqttSvc;

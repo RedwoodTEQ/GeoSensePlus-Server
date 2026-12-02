@@ -25,7 +25,7 @@ namespace GeoSensePlus.Cli
                 services.AddMongoDb(new MongoDbSetting { DatabaseName = "GeoSensePlus" });
                 services.AddFirestoreServices();
                 services.AddLogging(c => c.AddConsole());
-                services.AddTransient<IMqttService, MqttService>();
+                services.AddTransient<IMqttBrokerService, MqttBrokerService>();
                 services.AddSingleton<IMqttClientService, MqttClientService>();
                 services.AddInfluxDb(new InfluxDbSetting
                 {
