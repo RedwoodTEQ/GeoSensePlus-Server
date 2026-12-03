@@ -124,16 +124,35 @@ public interface IMqttClientService
 {
     Task<MqttClientConnection> ConnectAsync(string host, int port, string clientId = null);
     Task DisconnectAllAsync();
+    Task<bool> DisconnectAsync(string clientId);
     IReadOnlyCollection<MqttClientConnection> Connections { get; }
+    Task<IReadOnlyList<string>> SubscribeOnAllConnectionsAsync(string topic, Func<MqttReceivedMessage, Task> handler);  // on every live and every later connection
 }
 ```
 
 Notes:
 
-- Subscriptions live on the **connection**, not the manager — each `MqttClientConnection` only receives the topics it subscribed to.
+- Subscriptions live on the **connection** — each `MqttClientConnection` only receives the topics it subscribed to. `SubscribeOnAllConnectionsAsync` is the exception: the manager remembers those topics and subscribes them on every connection it establishes later (in memory only, so they must be subscribed again after a restart).
 - Client ids must be unique per broker (duplicate ids kick the older session off); pass an explicit `clientId` or let the manager generate one.
 - Since MQTTnet v5 the client no longer throws when the broker *rejects* a connection (bad credentials etc.); it only throws when the broker is unreachable. Check the printed connect result code to detect rejections.
 - Hardcoded for now: protocol MQTT v5.0, the two startup connections listed above.
+
+### Receiving messages
+
+`SubscribeTopic(topic)` only prints the messages. To process them, pass a handler — it is called for every message whose topic matches the filter (standard MQTT wildcards `+` and `#`), as a `MqttReceivedMessage` with the topic and the payload as text:
+
+```csharp
+MqttClientConnection connection = await _mqttClients.ConnectAsync("localhost", 1883);
+await connection.SubscribeTopic("factory/line1/+", message =>
+{
+    Console.WriteLine($"{message.Topic} = {message.Payload}");
+    return Task.CompletedTask;
+});
+```
+
+- Each topic filter has **one handler per connection**: subscribing the filter again only replaces the handler.
+- A handler runs on the receive loop of its connection, so it should return promptly. An exception it throws is printed and affects neither the other handlers nor the connection.
+- A subscription made with `SubscribeTopic` is lost when its connection closes. Use `SubscribeOnAllConnectionsAsync` for a topic that must be received wherever this app connects, e.g. `IPointGroupService.SubscribeAsync` (GeoSensePlus.Core) subscribes a point group's path this way.
 
 ## Status & control API (GeoSensePlus.WebApi)
 

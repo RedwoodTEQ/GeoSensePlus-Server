@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\GeoSensePlus.Data\GeoSensePlus.Data.csproj" />
+    <ProjectReference Include="..\GeoSensePlus.Mqtt\GeoSensePlus.Mqtt.csproj" />
   </ItemGroup>
 
 </Project>

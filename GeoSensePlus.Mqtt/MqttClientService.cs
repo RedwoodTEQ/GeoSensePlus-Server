@@ -30,6 +30,14 @@ namespace GeoSensePlus.Mqtt
         Task<bool> DisconnectAsync(string clientId);
 
         /// <summary>
+        /// Subscribes <paramref name="topic"/> on every currently connected connection and on every
+        /// connection established afterwards. A failure on a single connection is logged and doesn't
+        /// affect the others. Subscribing a topic again replaces its handler.
+        /// </summary>
+        /// <returns>The client ids of the connections the topic was subscribed on.</returns>
+        Task<IReadOnlyList<string>> SubscribeOnAllConnectionsAsync(string topic, Func<MqttReceivedMessage, Task> handler);
+
+        /// <summary>
         /// The currently live connections.
         /// </summary>
         IReadOnlyCollection<MqttClientConnection> Connections { get; }
@@ -39,6 +47,9 @@ namespace GeoSensePlus.Mqtt
     {
         // keyed by client id; each connection deregisters itself when it closes
         private readonly ConcurrentDictionary<string, MqttClientConnection> connections = new ConcurrentDictionary<string, MqttClientConnection>();
+
+        // topic filter -> handler, applied to every connection right after it connected
+        private readonly ConcurrentDictionary<string, Func<MqttReceivedMessage, Task>> sharedSubscriptions = new ConcurrentDictionary<string, Func<MqttReceivedMessage, Task>>();
 
         public IReadOnlyCollection<MqttClientConnection> Connections => connections.Values.ToArray();
 
@@ -57,6 +68,7 @@ namespace GeoSensePlus.Mqtt
             try
             {
                 await connection.ConnectAsync();
+                await ApplySharedSubscriptionsAsync(connection);
                 return connection;
             }
             catch
@@ -84,6 +96,38 @@ namespace GeoSensePlus.Mqtt
                 return true;
             }
             return false;
+        }
+
+        public async Task<IReadOnlyList<string>> SubscribeOnAllConnectionsAsync(string topic, Func<MqttReceivedMessage, Task> handler)
+        {
+            // register first so that a connection established concurrently cannot miss the subscription
+            sharedSubscriptions[topic] = handler;
+
+            var subscribedClientIds = new List<string>();
+            foreach (var connection in connections.Values.ToArray())
+            {
+                // a connection still connecting gets the shared subscriptions once its connect completes
+                if (!connection.IsConnected) continue;
+
+                try
+                {
+                    await connection.SubscribeTopic(topic, handler);
+                    subscribedClientIds.Add(connection.ClientId);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"### failed to subscribe [{topic}] on client {connection.ClientId} @ {connection.Host}:{connection.Port}: {ex.Message} ###");
+                }
+            }
+            return subscribedClientIds;
+        }
+
+        private async Task ApplySharedSubscriptionsAsync(MqttClientConnection connection)
+        {
+            foreach (var subscription in sharedSubscriptions.ToArray())
+            {
+                await connection.SubscribeTopic(subscription.Key, subscription.Value);
+            }
         }
     }
 }

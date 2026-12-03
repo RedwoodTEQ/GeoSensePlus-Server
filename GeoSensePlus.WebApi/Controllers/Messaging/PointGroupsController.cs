@@ -55,6 +55,18 @@ public class PointGroupsController : ControllerBase
     }
 
     /// <summary>
+    /// Subscribes the group's path followed by "/+" as an MQTT topic filter on all outbound MQTT clients,
+    /// the current ones and every one connected later. Each message published to the group's path followed by
+    /// "/" and a point name updates the value of the group's direct point with that name.
+    /// </summary>
+    [HttpPost("{id}/subscribe")]
+    public async Task<ActionResult<PointGroupSubscription>> Subscribe(int id)
+    {
+        var subscription = await _groupService.SubscribeAsync(id);
+        return subscription == null ? NotFound() : Ok(subscription);
+    }
+
+    /// <summary>
     /// Gets the data points directly under the group <paramref name="id"/>.
     /// </summary>
     [HttpGet("{id}/points")]
