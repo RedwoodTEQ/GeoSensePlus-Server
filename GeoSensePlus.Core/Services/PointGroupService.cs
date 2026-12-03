@@ -1,13 +1,25 @@
 using GeoSensePlus.Data.DatabaseModels.Messaging;
 using GeoSensePlus.Data.DbContexts;
+using GeoSensePlus.Mqtt;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 
 namespace GeoSensePlus.Core.Services;
+
+/// <summary>
+/// Result of <see cref="IPointGroupService.SubscribeAsync"/>.
+/// </summary>
+/// <param name="Topic">The subscribed topic filter: the group's path followed by "/+".</param>
+/// <param name="OutboundClientIds">Client ids of the MQTT connections the topic was subscribed on when subscribing.
+/// Connections established later subscribe it as well.</param>
+public record PointGroupSubscription(string Topic, IReadOnlyList<string> OutboundClientIds);
 
 public interface IPointGroupService
 {
@@ -21,17 +33,29 @@ public interface IPointGroupService
     Task<List<PointGroup>> GetNestedTreeAsync(int? rootId = null);
     Task<bool> MoveGroupAsync(int groupId, int? newParentId);
     Task<bool> RemoveGroupAsync(int id, bool deleteWithChildren = false, bool cascade = true);
+    /// <summary>
+    /// Subscribes the group's path followed by "/+" as an MQTT topic filter on all MQTT client connections,
+    /// the current ones and every one connected later. Each message on the group's path followed by
+    /// "/" and a point name updates the value of the group's direct point with that name.
+    /// </summary>
+    /// <param name="groupId">ID of the group</param>
+    /// <returns>The subscription, or null if the group was not found</returns>
+    Task<PointGroupSubscription> SubscribeAsync(int groupId);
 }
 
 public class PointGroupService : IPointGroupService
 {
     private readonly ApplicationDbContext _context;
     private readonly ILogger<PointGroupService> _logger;
+    private readonly IMqttClientService _mqttClients;
+    private readonly IServiceScopeFactory _scopeFactory;
 
-    public PointGroupService(ApplicationDbContext context, ILogger<PointGroupService> logger)
+    public PointGroupService(ApplicationDbContext context, ILogger<PointGroupService> logger, IMqttClientService mqttClients, IServiceScopeFactory scopeFactory)
     {
         _context = context;
         _logger = logger;
+        _mqttClients = mqttClients;
+        _scopeFactory = scopeFactory;
     }
 
     /// <summary>
@@ -261,5 +285,95 @@ public class PointGroupService : IPointGroupService
         }
 
         return current;
+    }
+
+    public async Task<PointGroupSubscription> SubscribeAsync(int groupId)
+    {
+        var path = await GetFullPathOfGroupAsync(groupId);
+        if (path == null)
+            return null;
+
+        var topic = $"{path}/+";
+
+        /**
+         * The message handler outlives this service. The service is transient and its DbContext dies with
+         * the request that resolved it, so the handler must not capture "this": it is a static method that
+         * only receives long-lived dependencies and opens a new DI scope per message.
+         */
+        var scopeFactory = _scopeFactory;
+        var logger = _logger;
+        var outboundClientIds = await _mqttClients.SubscribeOnAllConnectionsAsync(topic,
+            message => HandleMqttMessageAsync(scopeFactory, logger, groupId, message));
+
+        return new PointGroupSubscription(topic, outboundClientIds);
+    }
+
+    /// <summary>
+    /// Sets the value of the group's direct point named by the last topic level to the numeric "value"
+    /// field of the JSON payload. Messages that can't be used are logged and skipped: this runs on the
+    /// receive loop of an MQTT connection, so it must never throw.
+    /// </summary>
+    private static async Task HandleMqttMessageAsync(IServiceScopeFactory scopeFactory, ILogger logger, int groupId, MqttReceivedMessage message)
+    {
+        try
+        {
+            // the subscribed topic filter ends with "/+", so the last level is the point name
+            var pointName = message.Topic[(message.Topic.LastIndexOf('/') + 1)..];
+
+            if (!TryReadValue(message.Payload, out var value))
+            {
+                logger.LogWarning("Ignored MQTT message on topic '{Topic}': the payload has no numeric 'value' field", message.Topic);
+                return;
+            }
+
+            using var scope = scopeFactory.CreateScope();
+            var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+
+            /**
+             * ExecuteUpdateAsync bypasses SaveChanges, so UpdatedAt must be written here -
+             * ApplicationDbContext.PopulateTimestamps() is not involved.
+             */
+            var updated = await context.Set<DataPoint>()
+                .Where(p => p.ParentId == groupId && p.Name == pointName)
+                .ExecuteUpdateAsync(s => s.SetProperty(p => p.ScalarValue, value)
+                                           .SetProperty(p => p.UpdatedAt, DateTimeOffset.UtcNow));
+
+            if (updated == 0)
+                logger.LogWarning("Ignored MQTT message on topic '{Topic}': group {GroupId} has no direct point named '{PointName}'", message.Topic, groupId, pointName);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Failed to process MQTT message on topic '{Topic}'", message.Topic);
+        }
+    }
+
+    /// <summary>
+    /// Reads the "value" field of a JSON object payload, which must be a number or a string holding a number.
+    /// </summary>
+    private static bool TryReadValue(string payload, out double value)
+    {
+        value = 0;
+
+        if (string.IsNullOrEmpty(payload))
+            return false;
+
+        try
+        {
+            using var document = JsonDocument.Parse(payload);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("value", out var element))
+                return false;
+
+            return element.ValueKind switch
+            {
+                JsonValueKind.Number => element.TryGetDouble(out value),
+                JsonValueKind.String => double.TryParse(element.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out value),
+                _ => false
+            };
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 }

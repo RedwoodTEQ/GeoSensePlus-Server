@@ -2,6 +2,7 @@ using MQTTnet;
 using MQTTnet.Formatter;
 using MQTTnet.Protocol;
 using System;
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,8 +10,14 @@ using System.Threading.Tasks;
 namespace GeoSensePlus.Mqtt
 {
     /// <summary>
+    /// A message received on an outbound client connection.
+    /// </summary>
+    public record MqttReceivedMessage(string Topic, string Payload);
+
+    /// <summary>
     /// A single live MQTT connection to one broker. Instances are created and tracked by
-    /// <see cref="IMqttClientService"/>; use <see cref="SubscribeTopic"/> to receive messages.
+    /// <see cref="IMqttClientService"/>; use <see cref="SubscribeTopic(string, Func{MqttReceivedMessage, Task})"/>
+    /// to receive messages.
     /// </summary>
     public class MqttClientConnection : IDisposable
     {
@@ -18,6 +25,9 @@ namespace GeoSensePlus.Mqtt
         private readonly MqttClientOptions options;
         private readonly Action<MqttClientConnection> onClosed;
         private bool closed;
+
+        // topic filter -> handler; each topic filter has one handler on a connection
+        private readonly ConcurrentDictionary<string, Func<MqttReceivedMessage, Task>> handlers = new ConcurrentDictionary<string, Func<MqttReceivedMessage, Task>>();
 
         public string Host { get; }
         public int Port { get; }
@@ -69,7 +79,7 @@ namespace GeoSensePlus.Mqtt
         public async Task ConnectAsync()
         {
             // event handlers
-            mqttClient.ApplicationMessageReceivedAsync += e =>
+            mqttClient.ApplicationMessageReceivedAsync += async e =>
             {
                 Console.WriteLine($"### [{ClientId} @ {Host}:{Port}] RECEIVED APPLICATION MESSAGE ###");
                 Console.WriteLine($"+ Topic = {e.ApplicationMessage.Topic}");
@@ -77,7 +87,8 @@ namespace GeoSensePlus.Mqtt
                 Console.WriteLine($"+ QoS = {e.ApplicationMessage.QualityOfServiceLevel}");
                 Console.WriteLine($"+ Retain = {e.ApplicationMessage.Retain}");
                 Console.WriteLine();
-                return Task.CompletedTask;
+
+                await DispatchAsync(new MqttReceivedMessage(e.ApplicationMessage.Topic, e.ApplicationMessage.ConvertPayloadToString()));
             };
 
             mqttClient.ConnectedAsync += e =>
@@ -92,7 +103,66 @@ namespace GeoSensePlus.Mqtt
             Console.WriteLine($"### [{ClientId} @ {Host}:{Port}] CONNECT RESULT: {result.ResultCode} ###");
         }
 
-        public async Task SubscribeTopic(string topic)
+        /// <summary>
+        /// Subscribes the topic filter without handling its messages; they are only printed.
+        /// </summary>
+        public Task SubscribeTopic(string topic)
+        {
+            return SubscribeAsync(topic);
+        }
+
+        /// <summary>
+        /// Subscribes the topic filter and routes every message whose topic matches it to <paramref name="handler"/>.
+        /// Each topic filter has one handler on a connection: subscribing a topic filter again only replaces its handler.
+        /// </summary>
+        /// <remarks>
+        /// The handler runs on the receive loop of this connection, it should return promptly. An exception
+        /// it throws is printed and doesn't affect other handlers nor the connection.
+        /// </remarks>
+        public async Task SubscribeTopic(string topic, Func<MqttReceivedMessage, Task> handler)
+        {
+            if (!handlers.TryAdd(topic, handler))
+            {
+                handlers[topic] = handler;
+                return;
+            }
+
+            try
+            {
+                await SubscribeAsync(topic);
+            }
+            catch
+            {
+                // not subscribed at the broker, so don't keep a handler for it
+                handlers.TryRemove(topic, out _);
+                throw;
+            }
+        }
+
+        private async Task DispatchAsync(MqttReceivedMessage message)
+        {
+            // snapshot of the handlers, so a handler subscribed meanwhile is neither missed nor invoked twice
+            var matchingHandlers = handlers
+                .Where(h => MqttTopicMatcher.IsMatch(message.Topic, h.Key))
+                .Select(h => h.Value)
+                .ToArray();
+
+            foreach (var handler in matchingHandlers)
+            {
+                try
+                {
+                    await handler(message);
+                }
+                catch (Exception ex)
+                {
+                    // a consumer must not be able to break the receive loop of this connection
+                    Console.WriteLine($"### [{ClientId} @ {Host}:{Port}] HANDLER ERROR on topic {message.Topic} ###");
+                    Console.WriteLine(ex);
+                }
+            }
+        }
+
+        private async Task SubscribeAsync(string topic)
         {
             var subscribeOptions = new MqttClientSubscribeOptionsBuilder()
                .WithTopicFilter(topic)

@@ -3,7 +3,9 @@ namespace GeoSensePlus.Core.UnitTest.Services;
 using GeoSensePlus.Core.Services;
 using GeoSensePlus.Data.DatabaseModels.Messaging;
 using GeoSensePlus.Data.DbContexts;
+using GeoSensePlus.Mqtt;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Moq;
 using System;
@@ -32,7 +34,7 @@ public class DataPointServiceTests
 
     private DataPointService CreateService(ApplicationDbContext context)
     {
-        return new DataPointService(context, _mockLogger.Object, new PointGroupService(context, Mock.Of<ILogger<PointGroupService>>()));
+        return new DataPointService(context, _mockLogger.Object, new PointGroupService(context, Mock.Of<ILogger<PointGroupService>>(), Mock.Of<IMqttClientService>(), Mock.Of<IServiceScopeFactory>()));
     }
 
     [Fact]
