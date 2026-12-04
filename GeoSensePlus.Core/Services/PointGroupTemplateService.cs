@@ -9,6 +9,11 @@ using System.Threading.Tasks;
 
 namespace GeoSensePlus.Core.Services;
 
+/// <summary>
+/// Manages point group templates. The templates maintained here are applied by
+/// <see cref="IPointGroupService.ApplyTemplateAsync"/>, which materializes a template's root node
+/// (with all its child groups and data points) as child group(s) under a parent group.
+/// </summary>
 public interface IPointGroupTemplateService
 {
     /// <summary>
