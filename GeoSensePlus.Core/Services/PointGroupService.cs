@@ -24,6 +24,23 @@ public record PointGroupSubscription(string Topic, IReadOnlyList<string> Outboun
 public interface IPointGroupService
 {
     Task<PointGroup> AddGroupAsync(string name, int? parentId = null);
+    /// <summary>
+    /// Applies a point group template to a parent group: materializes the template's root node
+    /// (with all its child groups and data points) as child group(s) under the parent group.
+    /// The root group's name comes from <paramref name="name"/>, not from the template.
+    /// </summary>
+    /// <param name="templateId">ID of the template to apply</param>
+    /// <param name="parentId">ID of the parent group to add the generated group(s) under</param>
+    /// <param name="name">
+    /// Name of the generated root group: with number = 1 the group is named accordingly (a " (k)"
+    /// postfix is appended when it conflicts with an existing child group); with number &gt; 1 that many
+    /// groups are created, named "name 1", "name 2", ... (same postfix rule per instance)
+    /// </param>
+    /// <param name="number">How many instances of the template to generate, 1 by default</param>
+    /// <returns>The created root groups (with nested Children populated), or null if the template was not found</returns>
+    /// <exception cref="ArgumentException">Thrown if name is empty, number is less than 1, or the parent group doesn't exist</exception>
+    /// <exception cref="InvalidOperationException">Thrown if the template definition is invalid</exception>
+    Task<List<PointGroup>> ApplyTemplateAsync(int templateId, int parentId, string name, int number = 1);
     Task<PointGroup> FindGroupByPathAsync(string path);
     Task<string> GetFullPathOfGroupAsync(int groupId);
     /// <summary>
@@ -83,6 +100,80 @@ public class PointGroupService : IPointGroupService
         var group = new PointGroup { Name = name, ParentId = parentId };
         _context.Set<PointGroup>().Add(group);
         await _context.SaveChangesAsync();
+        return group;
+    }
+
+    /// <inheritdoc cref="IPointGroupService.ApplyTemplateAsync"/>
+    public async Task<List<PointGroup>> ApplyTemplateAsync(int templateId, int parentId, string name, int number = 1)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Name is required", nameof(name));
+
+        if (number < 1)
+            throw new ArgumentException("Number must be at least 1", nameof(number));
+
+        var template = await _context.Set<PointGroupTemplate>().FindAsync(templateId);
+        if (template == null)
+            return null;
+
+        var rootTemplate = TemplateGroup.Parse(template.Definition);
+
+        if (!await _context.Set<PointGroup>().AnyAsync(g => g.Id == parentId))
+            throw new ArgumentException("Parent not found");
+
+        /**
+         * Name conflicts with existing child groups are resolved by postfixes instead of failures,
+         * so a template can be applied repeatedly:
+         * - number == 1: "name", then "name (1)", "name (2)", ... while taken
+         * - number > 1:  "name 1", "name 2", ..., with the same " (k)" postfix rule per instance
+         */
+        var existingNames = (await _context.Set<PointGroup>()
+            .Where(g => g.ParentId == parentId && !g.IsDeleted)
+            .Select(g => g.Name)
+            .ToListAsync())
+            .ToHashSet();
+
+        string UniqueName(string baseName)
+        {
+            if (existingNames.Add(baseName))    // HashSet.Add returns false when the name was already there
+                return baseName;
+
+            for (var k = 1; ; k++)
+            {
+                var candidate = $"{baseName} ({k})";
+                if (existingNames.Add(candidate))
+                    return candidate;
+            }
+        }
+
+        var createdRoots = new List<PointGroup>(number);
+        for (var i = 1; i <= number; i++)
+        {
+            var baseName = number == 1 ? name : $"{name} {i}";
+            var rootGroup = Materialize(rootTemplate, UniqueName(baseName), parentId);
+            _context.Set<PointGroup>().Add(rootGroup);
+            createdRoots.Add(rootGroup);
+        }
+
+        await _context.SaveChangesAsync();
+        return createdRoots;
+    }
+
+    /// <summary>
+    /// Builds the group (and its whole subtree of child groups and data points) described by a template
+    /// node, unattached. Relationships below the root are wired through navigation properties only:
+    /// EF Core fixes up the foreign keys when the tree is inserted by SaveChangesAsync.
+    /// </summary>
+    private static PointGroup Materialize(TemplateGroup node, string name, int? parentId = null)
+    {
+        var group = new PointGroup { Name = name, Description = node.Description, ParentId = parentId };
+
+        foreach (var point in node.Points)
+            group.DataPoints.Add(new DataPoint { Name = point.Name, Description = point.Description });
+
+        foreach (var child in node.Groups)
+            group.Children.Add(Materialize(child, child.Name!));
+
         return group;
     }
 
