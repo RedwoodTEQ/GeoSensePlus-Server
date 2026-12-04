@@ -8,6 +8,8 @@ using System.Threading.Tasks;
 
 namespace GeoSensePlus.WebApi.Controllers.Messaging;
 
+public record ApplyTemplateRequest(int TemplateId, string Name, int Number = 1);
+
 /// <summary>
 /// Manages point groups of the state directory service.
 /// </summary>
@@ -31,6 +33,20 @@ public class PointGroupsController : ControllerBase
     {
         var group = await _groupService.AddGroupAsync(request.Name, request.ParentId);
         return Ok(group);
+    }
+
+    /// <summary>
+    /// Applies a point group template: materializes the template's root node, with all its child groups
+    /// and data points, as child group(s) under the group <paramref name="id"/>. The root group's name
+    /// comes from the request, not from the template. When number is 1, the group is named accordingly
+    /// (a " (k)" postfix is appended on conflict with an existing child group); when number is greater
+    /// than 1, that many groups are created, named "name 1" ... "name n" (same postfix rule per instance).
+    /// </summary>
+    [HttpPost("{id}/apply-template")]
+    public async Task<ActionResult<List<PointGroup>>> ApplyTemplate(int id, [FromBody] ApplyTemplateRequest request)
+    {
+        var groups = await _groupService.ApplyTemplateAsync(request.TemplateId, id, request.Name, request.Number);
+        return groups == null ? NotFound() : Ok(groups);
     }
 
     [HttpDelete("{id}")]

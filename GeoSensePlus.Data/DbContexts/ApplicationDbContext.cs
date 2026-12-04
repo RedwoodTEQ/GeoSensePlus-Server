@@ -40,6 +40,7 @@ namespace GeoSensePlus.Data.DbContexts
         public DbSet<DataChannel> DataChannels { get; set; }
         public DbSet<DataPoint> DataPoints { get; set; }
         public DbSet<PointGroup> PointGroups { get; set; }
+        public DbSet<PointGroupTemplate> PointGroupTemplates { get; set; }
         #endregion
 
         #region schema: sensing
