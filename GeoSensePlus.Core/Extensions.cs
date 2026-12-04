@@ -12,6 +12,7 @@ namespace GeoSensePlus.Core
             services.AddTransient<IMessageEngine, MessageEngine>();
             services.AddTransient<IDeviceService, DeviceService>();
             services.AddTransient<IPointGroupService, PointGroupService>();
+            services.AddTransient<IPointGroupTemplateService, PointGroupTemplateService>();
             services.AddTransient<IDataPointService, DataPointService>();
         }
     }
