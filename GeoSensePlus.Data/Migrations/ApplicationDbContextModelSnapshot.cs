@@ -17,7 +17,7 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261118152642_1";
+    public override string LastMigrationId => "20261204133300_2_PointGroupTemplate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -543,6 +543,46 @@ partial class ApplicationDbContextModelSnapshot : ModelSnapshot
                 NpgsqlIndexBuilderExtensions.AreNullsDistinct(index, false);
 
                 b.ToTable("point_group", "messaging");
+            });
+
+        modelBuilder.Entity("GeoSensePlus.Data.DatabaseModels.Messaging.PointGroupTemplate", b =>
+            {
+                var id = b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer")
+                    .HasColumnName("id");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(id);
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("created_at");
+
+                b.Property<JsonDocument>("Definition")
+                    .IsRequired()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("definition");
+
+                b.Property<string>("Description")
+                    .HasColumnType("text")
+                    .HasColumnName("description");
+
+                b.Property<bool>("IsDeleted")
+                    .HasColumnType("boolean")
+                    .HasColumnName("is_deleted");
+
+                b.Property<string>("Name")
+                    .HasColumnType("text")
+                    .HasColumnName("name");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at");
+
+                b.HasKey("Id")
+                    .HasName("pk_point_group_template");
+
+                b.ToTable("point_group_template", "messaging");
             });
 
         modelBuilder.Entity("GeoSensePlus.Data.DatabaseModels.Sensing.Measure", b =>
